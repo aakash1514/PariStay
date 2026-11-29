@@ -1,5 +1,56 @@
 # Work notes
 
+## Summary (read this first)
+
+### What works
+- **Backend, end to end.** `smoke_test.py`: 9/9 checks pass (run twice: once in Phase 1, once in Phase 4
+  from a brand-new venv following the README):
+  health; upload `hr_policy.txt`; "annual leave policy" → answer says 18 days, source
+  `hr_policy.txt` p.1; "create a task … tomorrow" → `get_current_datetime` + `create_task`, and
+  `data/tasks.json` has a task due tomorrow; "current date and time" → `get_current_datetime`;
+  `.docx` upload → 400.
+- **MCP server alone.** `mcp_test.py`: lists `create_task` and `get_current_datetime`, calls both. PASSED.
+- **Groq model** `openai/gpt-oss-120b` (from your `.env`) supports tool calling. No change needed.
+- **Mobile app.** `npx expo-doctor` 20/20; `npx expo export --platform android` succeeds.
+  Cleartext HTTP is allowed on Android (`expo-build-properties`). The app shows errors when the
+  backend is down, the URL is missing, or an upload fails; Send is disabled for empty input.
+- **Docs.** README has: overview, architecture diagram, tech stack, "how each concept is implemented",
+  setup, run, test, APK build (local + EAS), demo steps, Render deploy notes.
+- **No secrets** in the repo or git history (searched for `gsk_` and other key patterns).
+  `.env`, `.venv`, `node_modules`, `backend/data`, `mobile/android` are all gitignored.
+
+### What you must do in the morning (in order)
+1. **Build the APK with EAS** (the local build failed; see Phase 3). In `mobile/`:
+   1. Add the backend URL to the preview profile in `mobile/eas.json`, because EAS does not upload
+      `mobile/.env`:
+      `"env": { "EXPO_PUBLIC_API_URL": "http://<your-laptop-ip>:8000" }` (or your Render URL).
+   2. `npx eas-cli@latest login`  (needs your Expo account)
+   3. `npx eas-cli@latest init`   (links the project; answer Yes; it adds a project ID to `app.json`)
+   4. `npx eas-cli@latest build -p android --profile preview`
+      (if asked to create an Android keystore, answer Yes)
+   5. Download the APK from the link it prints. Optionally save it as
+      `release/ai-knowledge-assistant.apk` and commit it if it is under 50 MB.
+   6. Commit the `app.json` and `eas.json` changes.
+2. **Test the APK on your phone** with the backend running on the laptop
+   (`uvicorn app.main:app --host 0.0.0.0 --port 8000`, same Wi-Fi; allow Python through Windows
+   Firewall on private networks). Follow the demo steps in the README.
+3. **Optional: deploy the backend to Render** (README, "Deploying the backend"). Then put the Render
+   URL in `eas.json` and rebuild the APK, because the URL is baked in at build time.
+
+### Known issues
+- The local Android build fails because the Android SDK/NDK is under a path with a space
+  (`C:\Users\AAKASH DEVKAR\...`). If you want local builds later, move the SDK to a path like
+  `C:\Android\Sdk` and set ANDROID_HOME to it. EAS avoids this.
+- `npx expo lint` is not configured (no ESLint in the project), so it was skipped.
+- The first chat request is slower (it starts the MCP subprocess), and the first upload downloads
+  the embedding model once (~80 MB).
+- On the Render free tier, ChromaDB, uploads and `tasks.json` reset on every redeploy or restart.
+- PowerShell crashed when started from my tools on this machine (a .NET type initializer error).
+  Your own terminal should be fine; if it is not, use Git Bash or cmd.
+
+---
+
+
 ## Phase 1: Backend works end to end
 
 Done:
@@ -76,3 +127,18 @@ Done instead:
   build steps; the "no spaces in the SDK path" warning.
 - Important: EAS does not upload `mobile/.env` (it is gitignored), so the URL must go into
   `eas.json` under `build.preview.env` before building (see TODO).
+
+## Phase 4: Docs and final check
+
+Done:
+- Rewrote README.md: overview, architecture diagram, tech stack, "How each concept is implemented"
+  (LLM, Agent, RAG, Vector DB, MCP, with file and function names), setup, run, test, APK build,
+  demo, API, Render deploy notes, project structure.
+- Cleanup: removed the unused `_to_delete/` line from `.gitignore`. No unused files found.
+  `mobile/AGENTS.md` and `mobile/LICENSE` came from the Expo template; I kept them.
+
+Final checks:
+- Followed the README backend setup in a brand-new venv in a temp folder: install OK, server starts,
+  `smoke_test.py` 9/9 PASSED.
+- Secret scan (tracked files and full git history) for `gsk_`, `sk-`, `AKIA`, `AIza`, `ghp_`,
+  Slack tokens, private keys and `api_key=...`: nothing found. `.env` files are ignored.
