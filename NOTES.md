@@ -24,3 +24,23 @@ Decisions:
 Known issues:
 - The first `/chat` call is slower: it starts the MCP subprocess and builds the graph.
   The first upload is also slower, because ChromaDB downloads the embedding model once (~80 MB).
+
+## Phase 2: Mobile app builds
+
+Done:
+- `npm install`, then `npx expo install expo-document-picker expo-build-properties` (Expo SDK 58).
+- New dependency `expo-build-properties`: needed to set `android.usesCleartextTraffic = true` in
+  `app.json`. Without it, Android 9+ blocks plain `http://` calls from the release APK.
+- Config checked against the Expo SDK 58 docs (build-properties and document-picker pages).
+- `src/api.js`: one `request()` helper. If the backend cannot be reached it shows
+  "Cannot reach the backend at <url>. Is the server running?". It also shows a clear error
+  when `EXPO_PUBLIC_API_URL` is missing.
+- `App.js`: shows an error message if the backend is down when the app opens; the Send button is
+  disabled while the input is empty; the file picker and upload are both inside try/catch, so any
+  upload error (including the backend's 400 for wrong file types) is shown in the chat.
+
+Checks:
+- `npx expo-doctor`: 20/20 checks passed.
+- `npx expo lint`: skipped. ESLint is not configured in this project, and setting it up would
+  add new dependencies.
+- `npx expo export --platform android`: succeeded (598 modules, 1.5 MB bundle).

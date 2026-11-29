@@ -16,17 +16,19 @@ export default function App() {
   const addMessage = (msg) => setMessages((prev) => [...prev, { id: String(Date.now() + Math.random()), ...msg }]);
 
   useEffect(() => {
-    listDocuments().then((d) => setDocuments(d.documents)).catch(() => {});
+    listDocuments()
+      .then((d) => setDocuments(d.documents))
+      .catch((e) => addMessage({ role: 'system', text: `Error: ${e.message}` }));
   }, []);
 
   async function pickAndUpload() {
-    const result = await DocumentPicker.getDocumentAsync({
-      type: ['application/pdf', 'text/plain'],
-      copyToCacheDirectory: true,
-    });
-    if (result.canceled) return;
     setBusy(true);
     try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ['application/pdf', 'text/plain'],
+        copyToCacheDirectory: true,
+      });
+      if (result.canceled) return;
       const res = await uploadDocument(result.assets[0]);
       addMessage({ role: 'system', text: `Uploaded ${res.filename} (${res.chunks} chunks)` });
       const d = await listDocuments();
@@ -85,7 +87,7 @@ export default function App() {
           placeholder="Ask a question or give a task..."
           onSubmitEditing={onSend}
         />
-        <Button title="Send" onPress={onSend} disabled={busy} />
+        <Button title="Send" onPress={onSend} disabled={busy || !input.trim()} />
       </View>
     </KeyboardAvoidingView>
   );

@@ -1,32 +1,38 @@
 // Calls to the FastAPI backend.
 const API_URL = process.env.EXPO_PUBLIC_API_URL;
 
-async function handle(res) {
+// fetch() throws when the server cannot be reached; turn that into a clear message.
+async function request(path, options) {
+  if (!API_URL) throw new Error('EXPO_PUBLIC_API_URL is not set in mobile/.env');
+  let res;
+  try {
+    res = await fetch(`${API_URL}${path}`, options);
+  } catch {
+    throw new Error(`Cannot reach the backend at ${API_URL}. Is the server running?`);
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.detail || `Request failed (${res.status})`);
   return data;
 }
 
-export async function uploadDocument(asset) {
+export function uploadDocument(asset) {
   const form = new FormData();
   form.append('file', {
     uri: asset.uri,
     name: asset.name,
     type: asset.mimeType || 'application/octet-stream',
   });
-  return handle(await fetch(`${API_URL}/upload`, { method: 'POST', body: form }));
+  return request('/upload', { method: 'POST', body: form });
 }
 
-export async function listDocuments() {
-  return handle(await fetch(`${API_URL}/documents`));
+export function listDocuments() {
+  return request('/documents');
 }
 
-export async function sendMessage(message) {
-  return handle(
-    await fetch(`${API_URL}/chat`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message }),
-    })
-  );
+export function sendMessage(message) {
+  return request('/chat', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message }),
+  });
 }
