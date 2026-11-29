@@ -44,3 +44,35 @@ Checks:
 - `npx expo lint`: skipped. ESLint is not configured in this project, and setting it up would
   add new dependencies.
 - `npx expo export --platform android`: succeeded (598 modules, 1.5 MB bundle).
+
+## Phase 3: Android APK
+
+Found: JDK 20 (`java -version`) and an Android SDK at `%LOCALAPPDATA%\Android\Sdk`
+(ANDROID_HOME was not set; I set it only for the build command).
+
+Local build attempt (not successful):
+- `npx expo prebuild -p android` worked. The generated manifest has `android:usesCleartextTraffic="true"`
+  and the release build uses the debug signing config.
+- Prebuild also changed the `android`/`ios` scripts in `package.json` to `expo run:*`; I reverted that,
+  because `android/` is generated and gitignored, and the README uses Expo Go for development.
+- `gradlew assembleRelease`, 3 attempts:
+  1. The Gradle wrapper download timed out from Java (curl worked). Fixed by forcing IPv4
+     (`JAVA_TOOL_OPTIONS=-Djava.net.preferIPv4Stack=true`).
+  2. Gradle installed NDK 27.1.12297006 by itself, then the native C++ link failed in
+     `:app` and `:expo-modules-core` (`buildCMakeRelWithDebInfo[arm64-v8a]`) with
+     "undefined symbol" errors for basic C++ runtime functions (`operator new`, `std::to_string`).
+  3. Same error after pointing ANDROID_HOME at the 8.3 short path (`C:\Users\AAKASH~1\...`);
+     the NDK still resolved to the long path.
+- Likely cause: the user folder name has a space (`C:\Users\AAKASH DEVKAR`), so the NDK path has a space.
+  React Native native builds on Windows break on that. Fixing it means moving the Android SDK
+  (or the Gradle home) to a path without spaces, which is a big change to the machine, so I stopped
+  and used the EAS fallback below.
+- No APK is committed. `release/` was not created.
+
+Done instead:
+- Added `mobile/eas.json` with a `preview` profile (`android.buildType = "apk"`), checked against
+  the Expo docs. Valid JSON.
+- README: "EXPO_PUBLIC_API_URL is baked in at build time, rebuild after deploying"; local and EAS
+  build steps; the "no spaces in the SDK path" warning.
+- Important: EAS does not upload `mobile/.env` (it is gitignored), so the URL must go into
+  `eas.json` under `build.preview.env` before building (see TODO).
