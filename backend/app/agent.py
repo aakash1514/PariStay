@@ -1,0 +1,94 @@
+"""LangGraph agent. The LLM decides each turn: search documents (RAG) or call an MCP tool.
+
+Graph:  START -> agent --(tool call?)--> tools -> agent ... -> END
+"""
+import json
+import sys
+from pathlib import Path
+from typing import Annotated, TypedDict
+
+from langchain_core.messages import AnyMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.tools import tool
+from langchain_groq import ChatGroq
+from langchain_mcp_adapters.client import MultiServerMCPClient
+from langgraph.graph import START, StateGraph
+from langgraph.graph.message import add_messages
+from langgraph.prebuilt import ToolNode, tools_condition
+
+from app import rag
+from app.config import GROQ_API_KEY, GROQ_MODEL
+
+MCP_SERVER = Path(__file__).resolve().parent.parent / "mcp_server" / "server.py"
+
+SYSTEM_PROMPT = """You are AI Knowledge Assistant.
+- For questions about the user's documents or policies, call search_documents and answer ONLY from the results.
+  If nothing relevant is found, say so.
+- To create a task, call create_task. If the user gives a relative date like "tomorrow",
+  call get_current_datetime first to work out the exact date.
+- For the current date or time, call get_current_datetime.
+- Keep answers short and clear."""
+
+
+@tool
+def search_documents(query: str) -> str:
+    """Search the uploaded documents for passages relevant to the query."""
+    return json.dumps(rag.search(query))
+
+
+class State(TypedDict):
+    messages: Annotated[list[AnyMessage], add_messages]
+
+
+_graph = None
+
+
+async def _build_graph():
+    # MCP client: starts mcp_server/server.py over stdio and turns its tools into LangChain tools.
+    client = MultiServerMCPClient(
+        {"assistant-tools": {"command": sys.executable, "args": [str(MCP_SERVER)], "transport": "stdio"}}
+    )
+    mcp_tools = await client.get_tools()
+    tools = [search_documents, *mcp_tools]
+
+    llm = ChatGroq(model=GROQ_MODEL, api_key=GROQ_API_KEY, temperature=0).bind_tools(tools)
+
+    async def agent_node(state: State):
+        reply = await llm.ainvoke([SystemMessage(SYSTEM_PROMPT), *state["messages"]])
+        return {"messages": [reply]}
+
+    graph = StateGraph(State)
+    graph.add_node("agent", agent_node)
+    graph.add_node("tools", ToolNode(tools))
+    graph.add_edge(START, "agent")
+    graph.add_conditional_edges("agent", tools_condition)  # tool call -> "tools", else END
+    graph.add_edge("tools", "agent")
+    return graph.compile()
+
+
+async def run(question: str) -> dict:
+    global _graph
+    if _graph is None:
+        _graph = await _build_graph()
+
+    result = await _graph.ainvoke({"messages": [HumanMessage(question)]})
+    messages = result["messages"]
+
+    tools_used, sources, tool_results = [], [], []
+    for msg in messages:
+        if not isinstance(msg, ToolMessage):
+            continue
+        tools_used.append(msg.name)
+        if msg.name == "search_documents":
+            for hit in json.loads(msg.content):
+                ref = {"source": hit["source"], "page": hit["page"]}
+                if ref not in sources:
+                    sources.append(ref)
+        else:
+            tool_results.append({"tool": msg.name, "result": str(msg.content)})
+
+    return {
+        "answer": messages[-1].content,
+        "tools_used": tools_used,
+        "sources": sources,
+        "tool_results": tool_results,
+    }

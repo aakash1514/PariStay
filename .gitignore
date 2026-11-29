@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Secrets
+.env
+
+# Local data (uploads, vector DB, tasks)
+backend/data/
+
+# Editors / OS
+.vscode/
+.DS_Store
+
+_to_delete/
