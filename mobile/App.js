@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import {
-  ActivityIndicator, Button, FlatList, KeyboardAvoidingView, Platform,
+  ActivityIndicator, Button, FlatList, KeyboardAvoidingView,
   StyleSheet, Text, TextInput, View,
 } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import * as DocumentPicker from 'expo-document-picker';
 import { listDocuments, sendMessage, uploadDocument } from './src/api';
@@ -87,31 +88,39 @@ export default function App() {
   );
 
   return (
-    <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <StatusBar style="dark" />
-      <Text style={styles.title}>AI Knowledge Assistant</Text>
-      <Button title="Upload PDF / TXT" onPress={pickAndUpload} disabled={busy} />
-      <Text style={styles.meta}>Documents: {documents.length ? documents.join(', ') : 'none yet'}</Text>
+    // Safe area: keeps the title below the status bar and the input above the Android navigation bar
+    // (Android apps are edge-to-edge). behavior="padding" on both platforms: with edge-to-edge the
+    // Android window no longer resizes for the keyboard, so without it the input stays under the keyboard.
+    <SafeAreaProvider>
+      <SafeAreaView style={styles.safeArea} edges={['top', 'bottom']}>
+        <KeyboardAvoidingView style={styles.container} behavior="padding">
+          <StatusBar style="dark" />
+          <Text style={styles.title}>AI Knowledge Assistant</Text>
+          <Button title="Upload PDF / TXT" onPress={pickAndUpload} disabled={busy} />
+          <Text style={styles.meta}>Documents: {documents.length ? documents.join(', ') : 'none yet'}</Text>
 
-      <FlatList style={styles.list} data={messages} keyExtractor={(m) => m.id} renderItem={renderItem} />
+          <FlatList style={styles.list} data={messages} keyExtractor={(m) => m.id} renderItem={renderItem} />
 
-      {busy && <ActivityIndicator />}
-      <View style={styles.row}>
-        <TextInput
-          style={styles.input}
-          value={input}
-          onChangeText={setInput}
-          placeholder="Ask a question or give a task..."
-          onSubmitEditing={onSend}
-        />
-        <Button title="Send" onPress={onSend} disabled={busy || !input.trim()} />
-      </View>
-    </KeyboardAvoidingView>
+          {busy && <ActivityIndicator />}
+          <View style={styles.row}>
+            <TextInput
+              style={styles.input}
+              value={input}
+              onChangeText={setInput}
+              placeholder="Ask a question or give a task..."
+              onSubmitEditing={onSend}
+            />
+            <Button title="Send" onPress={onSend} disabled={busy || !input.trim()} />
+          </View>
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, paddingTop: 50, paddingHorizontal: 12, paddingBottom: 12, backgroundColor: '#fff' },
+  safeArea: { flex: 1, backgroundColor: '#fff' },
+  container: { flex: 1, paddingTop: 12, paddingHorizontal: 12, paddingBottom: 12, backgroundColor: '#fff' },
   title: { fontSize: 20, fontWeight: '600', marginBottom: 8 },
   list: { flex: 1, marginVertical: 8 },
   bubble: { padding: 10, borderRadius: 8, marginVertical: 4, maxWidth: '90%' },
