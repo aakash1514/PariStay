@@ -12,6 +12,14 @@ load_dotenv(BASE_DIR / ".env")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 
+# Shared API key the app sends in the X-API-Key header. Empty = check is off (local development only).
+APP_API_KEY = os.getenv("APP_API_KEY", "")
+
+# Requests per minute per client IP (see app/security.py). Override with env vars.
+RATE_LIMIT_CHAT_PER_MIN = int(os.getenv("RATE_LIMIT_CHAT_PER_MIN", "20"))
+RATE_LIMIT_UPLOAD_PER_MIN = int(os.getenv("RATE_LIMIT_UPLOAD_PER_MIN", "5"))
+RATE_LIMIT_OTHER_PER_MIN = int(os.getenv("RATE_LIMIT_OTHER_PER_MIN", "60"))
+
 DATA_DIR = BASE_DIR / "data"
 UPLOAD_DIR = DATA_DIR / "uploads"   # uploaded PDF / TXT files
 CHROMA_DIR = DATA_DIR / "chroma"    # vector database files

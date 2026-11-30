@@ -89,6 +89,30 @@ Small checks in plain Python. Most are in `backend/app/guardrails.py`; the table
 | Relevance filter | Retrieved chunks with a vector distance above `RAG_MAX_DISTANCE` (1.5) are dropped, so unrelated text is not used. | `rag.search()`, value in `config.py` |
 | "Not found" answer | If the agent searched the documents but nothing passed the filter, the answer is "I could not find this information in the uploaded documents." The LLM cannot answer from its own knowledge. | `agent.run()` |
 
+## Security
+
+A simple protection layer for a demo app, in `backend/app/security.py` (used in `app/main.py`).
+
+- **API key.** `/upload`, `/documents` and `/chat` need the header `X-API-Key: <APP_API_KEY>`. A missing
+  or wrong key gets a 401. The key is compared with `secrets.compare_digest` (constant time).
+  `/health` and `/docs` stay open. If `APP_API_KEY` is empty, the check is skipped (local development
+  only) and the server logs a warning at startup. The app sends `EXPO_PUBLIC_API_KEY`, which must
+  have the same value.
+- **Rate limits** per client IP, over a sliding 60-second window: `/chat` 20, `/upload` 5, other
+  protected endpoints 60 per minute. Over the limit gets a 429. Change them with
+  `RATE_LIMIT_CHAT_PER_MIN`, `RATE_LIMIT_UPLOAD_PER_MIN` and `RATE_LIMIT_OTHER_PER_MIN`. The client IP is the first value of
+  `X-Forwarded-For` (Render runs behind a proxy), else the direct connection's IP.
+- The app shows "Invalid API key" for a 401 and "Too many requests, wait a minute" for a 429.
+
+Limitations:
+- The key is **built into the APK**, so anyone who unpacks the APK can read it. It stops casual
+  abuse (random scanners, people who only know the URL), not a determined attacker.
+- The rate limiter keeps its counters in the server's memory: they reset on restart and are not
+  shared between processes. That is fine for one free Render instance; production would use Redis.
+- `X-Forwarded-For` can be faked when the server is not behind a proxy.
+- Production would use real user authentication (JWT/OAuth) and keep each user's documents separate.
+  Today every client shares the same documents.
+
 ## Setup
 
 Requirements: Python 3.11+ (tested on 3.13), Node.js 20+ (tested on 24), a free Groq API key
@@ -101,7 +125,7 @@ cd backend
 python -m venv .venv
 .venv\Scripts\activate            # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
-copy .env.example .env            # macOS/Linux: cp .env.example .env   — then set GROQ_API_KEY
+copy .env.example .env            # macOS/Linux: cp .env.example .env   — then set GROQ_API_KEY and APP_API_KEY
 ```
 
 ### 2. Mobile app
@@ -109,10 +133,12 @@ copy .env.example .env            # macOS/Linux: cp .env.example .env   — then
 ```bash
 cd mobile
 npm install
-copy .env.example .env            # set EXPO_PUBLIC_API_URL, e.g. http://192.168.1.10:8000
+copy .env.example .env            # set EXPO_PUBLIC_API_URL (e.g. http://192.168.1.10:8000) and EXPO_PUBLIC_API_KEY
 ```
 
 Use your laptop's Wi-Fi IP (`ipconfig`), not `localhost`: the phone must reach the laptop over the network.
+`EXPO_PUBLIC_API_KEY` must be the same as `APP_API_KEY` in `backend/.env`. Make a random key with
+`python -c "import secrets; print(secrets.token_urlsafe(32))"`.
 
 ## Run
 
@@ -148,9 +174,11 @@ cd backend
 .venv\Scripts\activate
 python tests/smoke_test.py        # end-to-end API test (health, upload, RAG, tools, guardrails)
 python tests/mcp_test.py          # MCP server alone: lists both tools, calls them, checks bad input
+python tests/rate_limit_test.py   # rate limiter unit test (no server needed)
 ```
 
-Both print `PASSED` at the end.
+All print `PASSED` at the end. `smoke_test.py` reads the API key from `APP_API_KEY` in the environment or
+from `backend/.env`.
 
 ## Android APK
 
@@ -184,13 +212,18 @@ npx eas-cli@latest build -p android --profile preview
 ```
 
 The `preview` profile in `eas.json` builds an installable APK. EAS does **not** upload `mobile/.env`
-(it is gitignored), so put the backend URL in the profile before building:
+(it is gitignored), so put the backend URL and the API key in the profile before building.
+The committed `eas.json` has `"EXPO_PUBLIC_API_KEY": "REPLACE_ME"`. Replace it locally with the
+real key and do **not** commit that change, or set it as an EAS environment variable instead:
 
 ```json
 "preview": {
   "distribution": "internal",
   "android": { "buildType": "apk" },
-  "env": { "EXPO_PUBLIC_API_URL": "http://192.168.1.10:8000" }
+  "env": {
+    "EXPO_PUBLIC_API_URL": "http://192.168.1.10:8000",
+    "EXPO_PUBLIC_API_KEY": "<same value as APP_API_KEY>"
+  }
 }
 ```
 
@@ -205,9 +238,12 @@ The `preview` profile in `eas.json` builds an installable APK. EAS does **not** 
 
 ## API
 
+Protected endpoints need the header `X-API-Key` (401 if missing or wrong) and return 429 when the rate
+limit is hit.
+
 | Method | Path | Body | Returns |
 |---|---|---|---|
-| GET | `/health` | – | `{"status": "ok"}` |
+| GET | `/health` (open) | – | `{"status": "ok"}` |
 | POST | `/upload` | multipart `file` (PDF/TXT, max 10 MB) | `filename`, `chunks` (400 for other types, too large, or no text) |
 | GET | `/documents` | – | uploaded file names |
 | POST | `/chat` | `{"message": "..."}` (max 1000 chars) | `answer`, `tools_used`, `sources`, `tool_results` (400 for empty, too long, or prompt injection) |
@@ -218,7 +254,7 @@ The `preview` profile in `eas.json` builds an installable APK. EAS does **not** 
 2. **Build command**: `pip install -r requirements.txt`
 3. **Start command**: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
 4. **Environment variables**: `GROQ_API_KEY` (your key), `GROQ_MODEL=openai/gpt-oss-120b`,
-   `PYTHON_VERSION=3.13.2`. Optional: `LANGSMITH_TRACING`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT`.
+   `PYTHON_VERSION=3.13.2`, `APP_API_KEY` (a long random value). Optional: `LANGSMITH_TRACING`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT`.
 5. Put the Render URL (`https://<name>.onrender.com`) in `mobile/.env` and **rebuild the APK**.
 
 Notes:
@@ -237,9 +273,10 @@ backend/
   app/rag.py           text extraction, chunking, ChromaDB
   app/config.py        settings from .env, data folders, RAG distance threshold
   app/guardrails.py    input checks, limits and fallback messages
+  app/security.py      API key check and rate limiter
   mcp_server/server.py MCP server (create_task, get_current_datetime)
   sample_docs/         sample HR policy for the demo
-  tests/               smoke_test.py, mcp_test.py
+  tests/               smoke_test.py, mcp_test.py, rate_limit_test.py
 mobile/
   App.js               the only screen
   src/api.js           backend calls

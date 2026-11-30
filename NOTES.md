@@ -186,3 +186,40 @@ Known issues:
   The check accepts either a tool error or a refusal; the tool's own check is tested in `mcp_test.py`.
 - On a Windows console with the cp1252 code page, `smoke_test.py` can crash while *printing* answers that
   contain Unicode characters (for example a non-breaking hyphen). Run it with `PYTHONIOENCODING=utf-8`.
+
+## Phase 6: API key and rate limiting
+
+**Before building the APK:** `mobile/eas.json` has `"EXPO_PUBLIC_API_KEY": "REPLACE_ME"` in the
+`preview` profile. Set the real value (the same as `APP_API_KEY` in `backend/.env`) before running
+`eas build`, and do not commit it. You can also store it as an EAS environment variable
+(`npx eas-cli@latest env:create`) and remove it from `eas.json`. Also set `APP_API_KEY` on Render.
+
+Done:
+- New `backend/app/security.py`: `require_api_key` (FastAPI dependency, checks `X-API-Key` with
+  `secrets.compare_digest`, 401 if missing or wrong), `RateLimiter` (sliding 60-second window),
+  `client_ip()` and `rate_limit()` (dependency factory, 429 over the limit).
+- `main.py`: `/upload`, `/documents` and `/chat` use both dependencies; `/health` and `/docs` stay open.
+- `config.py`: `APP_API_KEY`, `RATE_LIMIT_CHAT_PER_MIN=20`, `RATE_LIMIT_UPLOAD_PER_MIN=5`,
+  `RATE_LIMIT_OTHER_PER_MIN=60` (all can be overridden by env vars). `.env.example` has `APP_API_KEY=`.
+- Mobile: `src/api.js` sends `X-API-Key` on every request and shows "Invalid API key" (401) and
+  "Too many requests, wait a minute" (429). `App.js` needed no change, because it already shows the
+  error message. `mobile/.env.example` has `EXPO_PUBLIC_API_KEY=`.
+- `backend/.env` and `mobile/.env` already had the same key (checked by comparing them, not by printing).
+
+Decisions:
+- **Rate limit before the key check**, so someone guessing keys is also slowed down.
+- **Separate buckets** (`chat`, `upload`, `other`) per IP, so many document-list calls do not use up the
+  chat limit. Chat is the strictest after upload because every chat costs Groq quota.
+- **In-memory limiter**: simple and needs no new dependency. It resets on restart and only works for one
+  process; with several instances you would use Redis.
+- **Empty `APP_API_KEY` = check off** with one startup warning, so local development still works
+  without setup.
+- The shared key in the APK is not real authentication; see the README "Security" section.
+
+Test results:
+- `rate_limit_test.py` (new, no server): sliding window, separate counters per IP and per bucket,
+  `X-Forwarded-For` handling. PASSED.
+- `smoke_test.py`: 27/27 PASSED (new: `/health` without key 200, `/documents` without key 401,
+  wrong key 401 on `/documents` and `/chat`, with key 200). `mcp_test.py` PASSED.
+- Manual: `/docs` without a key returns 200. 61 quick `/documents` calls give 60 x 200 and then 429 (no
+  Groq calls used). With `APP_API_KEY` empty, the warning is logged and the check is skipped.

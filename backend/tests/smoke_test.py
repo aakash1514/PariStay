@@ -2,8 +2,11 @@
 
 1. Start the server:  uvicorn app.main:app --host 0.0.0.0 --port 8000
 2. Run (from the backend folder):  python tests/smoke_test.py  [base_url]
+
+The API key is read from the APP_API_KEY environment variable, or else from backend/.env.
 """
 import json
+import os
 import sys
 import urllib.error
 import urllib.request
@@ -16,6 +19,20 @@ BASE_URL = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8000"
 BACKEND = Path(__file__).resolve().parent.parent
 TASKS_FILE = BACKEND / "data" / "tasks.json"
 
+
+def read_api_key():
+    if os.getenv("APP_API_KEY"):
+        return os.environ["APP_API_KEY"]
+    env_file = BACKEND / ".env"
+    if env_file.exists():
+        for line in env_file.read_text(encoding="utf-8").splitlines():
+            if line.startswith("APP_API_KEY="):
+                return line.split("=", 1)[1].strip()
+    return ""
+
+
+API_KEY = read_api_key()
+
 failures = []
 
 
@@ -25,9 +42,13 @@ def check(name, ok, detail=""):
         failures.append(name)
 
 
-def request(method, path, body=None, headers=None):
-    """Send a request. Returns (status_code, parsed_json)."""
-    req = urllib.request.Request(BASE_URL + path, data=body, method=method, headers=headers or {})
+def request(method, path, body=None, headers=None, api_key=None):
+    """Send a request with the X-API-Key header (pass api_key="" to leave it out). Returns (status, json)."""
+    headers = dict(headers or {})
+    key = API_KEY if api_key is None else api_key
+    if key:
+        headers["X-API-Key"] = key
+    req = urllib.request.Request(BASE_URL + path, data=body, method=method, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=120) as res:
             return res.status, json.loads(res.read())
@@ -95,6 +116,20 @@ HANDBOOK_PAGES = [
 # a) health
 status, data = request("GET", "/health")
 check("a) /health", status == 200 and data.get("status") == "ok", data)
+
+# --- API key ---
+check("API key found (APP_API_KEY in env or backend/.env)", bool(API_KEY))
+status, data = request("GET", "/health", api_key="")
+check("a2) /health without key -> 200", status == 200, (status, data))
+status, data = request("GET", "/documents", api_key="")
+check("a2) /documents without key -> 401", status == 401, (status, data))
+status, data = request("GET", "/documents", api_key="wrong-key")
+check("a2) /documents with wrong key -> 401", status == 401, (status, data))
+status, data = request("POST", "/chat", json.dumps({"message": "hi"}).encode(),
+                       {"Content-Type": "application/json"}, api_key="wrong-key")
+check("a2) /chat with wrong key -> 401", status == 401, (status, data))
+status, data = request("GET", "/documents")
+check("a2) /documents with key -> 200", status == 200, (status, data))
 
 # b) upload sample TXT
 status, data = upload("hr_policy.txt", (BACKEND / "sample_docs" / "hr_policy.txt").read_bytes())
