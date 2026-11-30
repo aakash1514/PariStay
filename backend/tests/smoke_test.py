@@ -161,6 +161,12 @@ check(f"d2) list_tasks returned tasks due {tomorrow}",
       any(isinstance(r, dict) and r.get("tasks") and all(t.get("due_date") == tomorrow for t in r["tasks"])
           for r in list_results), list_results)
 
+# d3) loosely worded task questions must still call list_tasks
+for question in ["What is task for tomorrow", "Do I have any tasks?", "show my tasks"]:
+    status, data = chat(question)
+    check(f"d3) '{question}' -> tools_used includes list_tasks", "list_tasks" in data.get("tools_used", []),
+          data.get("tools_used"))
+
 # e) current date/time
 status, data = chat("What is the current date and time?")
 check("e) tools_used includes get_current_datetime", "get_current_datetime" in data.get("tools_used", []),

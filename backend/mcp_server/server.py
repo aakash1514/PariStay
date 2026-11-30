@@ -62,7 +62,13 @@ def create_task(title: str, due_date: str | None = None) -> dict:
 
 @mcp.tool()
 def list_tasks(due_date: str | None = None) -> dict:
-    """List saved tasks. due_date is optional, YYYY-MM-DD: if given, only tasks due on that date are returned."""
+    """List the user's saved tasks. ALWAYS call this for any question about tasks, such as "what tasks do I have",
+    "what is my task for tomorrow", "do I have any tasks?" or "show my tasks". Never answer a task question
+    without it: it is the only way to know which tasks exist.
+
+    due_date is optional, YYYY-MM-DD. If given, only tasks due on that date are returned; if omitted, all tasks
+    are returned. For relative dates (today, tomorrow), call get_current_datetime first to get the exact date.
+    """
     tasks = _load_tasks()
     if due_date:
         # Same date format check as create_task. Past dates are allowed here, since listing them is harmless.
