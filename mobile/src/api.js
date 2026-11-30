@@ -28,17 +28,52 @@ function mimeFromName(name) {
   return 'application/octet-stream';
 }
 
-// Standard React Native FormData upload. asset.uri is used exactly as returned by the picker.
-// No Content-Type header is set, so the multipart boundary is added automatically.
-// async so any error (including a synchronous throw) becomes a rejection the caller catches.
-export async function uploadDocument(asset) {
-  const form = new FormData();
-  form.append('file', {
-    uri: asset.uri,
-    name: asset.name,
-    type: asset.mimeType || mimeFromName(asset.name),
+// Upload uses XMLHttpRequest, which supports React Native FormData file parts ({ uri, name, type }).
+// asset.uri is used exactly as returned by the picker. No Content-Type header is set,
+// so the multipart boundary is added automatically.
+export function uploadDocument(asset) {
+  return new Promise((resolve, reject) => {
+    if (!API_URL) {
+      reject(new Error('EXPO_PUBLIC_API_URL is not set in mobile/.env'));
+      return;
+    }
+    const url = `${API_URL}/upload`;
+    const fail = (message, cause) => {
+      console.error(`Request to ${url} failed:`, cause ?? message);
+      reject(new Error(message));
+    };
+    try {
+      const form = new FormData();
+      form.append('file', {
+        uri: asset.uri,
+        name: asset.name,
+        type: asset.mimeType || mimeFromName(asset.name),
+      });
+
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', url);
+      xhr.setRequestHeader('X-API-Key', API_KEY);
+      // The first upload can be slow while the Render server wakes up.
+      xhr.timeout = 120000;
+
+      xhr.onload = () => {
+        let data = {};
+        try {
+          data = JSON.parse(xhr.responseText);
+        } catch {}
+        if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+        else if (xhr.status === 401) fail('Invalid API key. Check EXPO_PUBLIC_API_KEY.');
+        else if (xhr.status === 429) fail('Too many requests, wait a minute and try again.');
+        else fail(data.detail || `Request failed (${xhr.status})`);
+      };
+      xhr.onerror = () => fail('Network error during upload');
+      xhr.ontimeout = () => fail('Upload timed out after 120 seconds. The server may be starting up, try again.');
+
+      xhr.send(form);
+    } catch (e) {
+      fail(`Network error during upload: ${e?.message || String(e)}`, e);
+    }
   });
-  return request('/upload', { method: 'POST', body: form });
 }
 
 export function listDocuments() {
