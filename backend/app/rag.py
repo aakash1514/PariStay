@@ -3,9 +3,11 @@ from pathlib import Path
 
 import chromadb
 from langchain_text_splitters import RecursiveCharacterTextSplitter
+from langsmith import traceable
 from pypdf import PdfReader
 
-from app.config import CHROMA_DIR
+from app import guardrails
+from app.config import CHROMA_DIR, RAG_MAX_DISTANCE
 
 # ChromaDB's default embedding function (all-MiniLM-L6-v2) runs locally, so no API key is needed.
 _client = chromadb.PersistentClient(path=str(CHROMA_DIR))
@@ -21,28 +23,35 @@ def extract_text(path: Path) -> list[tuple[int, str]]:
     return [(1, path.read_text(encoding="utf-8", errors="ignore"))]
 
 
+@traceable(name="rag.ingest", run_type="chain")
 def ingest(path: Path) -> int:
-    """Chunk a document and store the chunks (with source + page) in the vector DB. Returns chunk count."""
+    """Chunk a document and store the chunks (with source + page) in the vector DB. Returns chunk count.
+
+    Raises GuardrailError if no text could be extracted (for example, a scanned PDF).
+    """
+    pages = extract_text(path)
+    guardrails.check_extracted_text(pages)
     ids, docs, metas = [], [], []
-    for page, text in extract_text(path):
+    for page, text in pages:
         for j, chunk in enumerate(_splitter.split_text(text)):
             ids.append(f"{path.name}-p{page}-c{j}")
             docs.append(chunk)
             metas.append({"source": path.name, "page": page})
-    if docs:
-        _collection.upsert(ids=ids, documents=docs, metadatas=metas)
+    _collection.upsert(ids=ids, documents=docs, metadatas=metas)
     return len(docs)
 
 
+@traceable(name="rag.search", run_type="retriever")
 def search(query: str, k: int = 4) -> list[dict]:
-    """Return the k chunks most similar to the query."""
+    """Return up to k chunks similar to the query. Chunks farther than RAG_MAX_DISTANCE are dropped."""
     total = _collection.count()
     if total == 0:
         return []
     res = _collection.query(query_texts=[query], n_results=min(k, total))
     return [
         {"text": doc, "source": meta["source"], "page": meta["page"]}
-        for doc, meta in zip(res["documents"][0], res["metadatas"][0])
+        for doc, meta, distance in zip(res["documents"][0], res["metadatas"][0], res["distances"][0])
+        if distance <= RAG_MAX_DISTANCE
     ]
 
 

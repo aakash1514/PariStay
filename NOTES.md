@@ -142,3 +142,47 @@ Final checks:
   `smoke_test.py` 9/9 PASSED.
 - Secret scan (tracked files and full git history) for `gsk_`, `sk-`, `AKIA`, `AIza`, `ghp_`,
   Slack tokens, private keys and `api_key=...`: nothing found. `.env` files are ignored.
+
+## Phase 5: LangSmith observability and guardrails
+
+Done:
+- LangSmith tracing (optional). `.env.example` has `LANGSMITH_TRACING`, `LANGSMITH_API_KEY`,
+  `LANGSMITH_PROJECT` (empty). `main.py` imports `app.config` first so `.env` is loaded before any
+  LangChain code. `agent.run()` passes `run_name="knowledge-assistant-chat"`, tag `chat`, metadata
+  `question_length`, and `recursion_limit`. `rag.ingest` and `rag.search` use `@traceable`.
+- New `app/guardrails.py` with the input checks, limits and fallback messages. Tool checks are in
+  `mcp_server/server.py`. See the README "Guardrails" table.
+- Tests: `smoke_test.py` now has 16 checks (added: too-long message, prompt injection, unrelated
+  question, past due date, empty file, text-less file). `mcp_test.py` also calls the tools with bad
+  input (past date, bad date format, 201-character title, unknown timezone).
+
+Decisions:
+- **Distance threshold `RAG_MAX_DISTANCE = 1.5`.** ChromaDB uses squared L2 distance by default (lower is
+  closer). Measured with `sample_docs/hr_policy.txt`: related questions 0.82 (annual leave), 1.18 (sick
+  days), 1.35 (remote work); unrelated questions 1.92 (2018 FIFA World Cup), 2.01 (capital of France),
+  2.06 (chocolate cake). 1.5 sits in the gap between the two groups. It may need tuning for longer or
+  different documents.
+- **"Not found" is enforced in code, not only in the prompt.** If `search_documents` was called and no
+  chunk passed the filter, `agent.run()` replaces the answer with a fixed message. The system prompt now
+  also tells the LLM to search for any information question and never to answer from its own knowledge;
+  without that, it could answer general questions without searching.
+- **Prompt injection** is a short regex list (`INJECTION_PATTERNS`), not a model. It is easy to explain but
+  will not catch every attack. Phrases were chosen so that normal questions such as "show me the
+  instructions for applying leave" are not blocked.
+- **Empty files** are rejected before saving. **Text-less files** are saved, read, then deleted again if
+  no text is found, so `uploads/` does not keep useless files.
+- **Past due date check** uses today's date in Asia/Kolkata, the same timezone as the MCP server.
+- `langsmith` (0.16.3) is already installed as a dependency of `langchain-core`, so `requirements.txt`
+  is unchanged.
+
+Test results:
+- Tracing on: `mcp_test.py` PASSED, `smoke_test.py` 16/16 PASSED, no LangSmith errors in the server log.
+  The LangSmith project shows `knowledge-assistant-chat` traces (tag `chat`, `question_length` metadata),
+  `rag.ingest` runs, and `rag.search` inside the chat traces.
+- Tracing off (`LANGSMITH_TRACING=false`): both tests PASSED again, and no new runs appeared in LangSmith.
+
+Known issues:
+- In the past-due-date smoke check, the LLM sometimes refuses by itself and never calls `create_task`.
+  The check accepts either a tool error or a refusal; the tool's own check is tested in `mcp_test.py`.
+- On a Windows console with the cp1252 code page, `smoke_test.py` can crash while *printing* answers that
+  contain Unicode characters (for example a non-breaking hyphen). Run it with `PYTHONIOENCODING=utf-8`.

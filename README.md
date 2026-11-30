@@ -56,6 +56,39 @@ commands like "create a task for tomorrow" or "what time is it?".
 | **API** | `backend/app/main.py` | `POST /upload` (PDF/TXT only, else 400), `GET /documents`, `POST /chat`, `GET /health`. |
 | **Mobile** | `mobile/App.js`, `mobile/src/api.js` | One screen: upload button, document list, chat. Each answer shows sources, tools used and tool results. Errors (backend down, upload failure) appear as messages in the chat. |
 
+## Observability (LangSmith)
+
+LangSmith records every chat as a trace, so you can see each step: the LLM calls, the tools it chose,
+the retrieved chunks, timings and errors. It is **optional**: if `LANGSMITH_TRACING` is not `true`,
+nothing is sent and the app works the same.
+
+- Turn it on in `backend/.env`: `LANGSMITH_TRACING=true`, `LANGSMITH_API_KEY=...`, `LANGSMITH_PROJECT=...`
+  (key from https://smith.langchain.com).
+- `app/config.py` loads `.env`, and `app/main.py` imports it first, so LangChain/LangGraph see the
+  settings before they run and tracing starts automatically.
+- `agent.run()` names each chat trace `knowledge-assistant-chat`, with the tag `chat` and the question
+  length as metadata.
+- `rag.ingest` and `rag.search` use `@traceable`, so uploads and document searches also show up
+  (`rag.search` appears inside the chat trace).
+- The `langsmith` package is already installed with `langchain-core`; no extra dependency.
+
+## Guardrails
+
+Small checks in plain Python. Most are in `backend/app/guardrails.py`; the table says where each one is used.
+
+| Guardrail | What it does | Where |
+|---|---|---|
+| Message length | Empty messages or messages over 1000 characters get a 400. | `guardrails.check_message()`, called in `main.py` `/chat` |
+| Prompt injection | Messages with phrases like "ignore previous instructions", "reveal your system prompt" or "you are now" are blocked with a polite 400. The pattern list is `INJECTION_PATTERNS`. | `guardrails.check_message()` |
+| Upload type and size | Only PDF/TXT, not empty, at most 10 MB, else 400. | `guardrails.check_upload()`, called in `main.py` `/upload` |
+| No text in file | If no text can be read (for example, a scanned PDF), the upload gets a 400 and the file is not kept. | `guardrails.check_extracted_text()`, called in `rag.ingest()` |
+| Agent step limit | The LangGraph run stops after 10 steps (`recursion_limit`), so it cannot loop forever. The user gets a friendly message. | `agent.run()`, `AGENT_RECURSION_LIMIT` |
+| LLM/tool errors | Any error during the agent run is logged on the server; the user gets a friendly message instead of a 500. | `agent.run()` |
+| Task input | `create_task`: the title must be 1-200 characters; `due_date` must be `YYYY-MM-DD` and not in the past. Bad input returns an error result and nothing is saved. | `mcp_server/server.py` `create_task()` |
+| Timezone | `get_current_datetime` with an unknown timezone falls back to Asia/Kolkata and says so in a `note`. | `mcp_server/server.py` `get_current_datetime()` |
+| Relevance filter | Retrieved chunks with a vector distance above `RAG_MAX_DISTANCE` (1.5) are dropped, so unrelated text is not used. | `rag.search()`, value in `config.py` |
+| "Not found" answer | If the agent searched the documents but nothing passed the filter, the answer is "I could not find this information in the uploaded documents." The LLM cannot answer from its own knowledge. | `agent.run()` |
+
 ## Setup
 
 Requirements: Python 3.11+ (tested on 3.13), Node.js 20+ (tested on 24), a free Groq API key
@@ -113,8 +146,8 @@ With the backend running, in a second terminal:
 ```bash
 cd backend
 .venv\Scripts\activate
-python tests/smoke_test.py        # end-to-end API test (health, upload, RAG, tools, .docx rejected)
-python tests/mcp_test.py          # MCP server alone: lists both tools and calls them
+python tests/smoke_test.py        # end-to-end API test (health, upload, RAG, tools, guardrails)
+python tests/mcp_test.py          # MCP server alone: lists both tools, calls them, checks bad input
 ```
 
 Both print `PASSED` at the end.
@@ -175,9 +208,9 @@ The `preview` profile in `eas.json` builds an installable APK. EAS does **not** 
 | Method | Path | Body | Returns |
 |---|---|---|---|
 | GET | `/health` | – | `{"status": "ok"}` |
-| POST | `/upload` | multipart `file` (PDF/TXT) | `filename`, `chunks` (400 for other types) |
+| POST | `/upload` | multipart `file` (PDF/TXT, max 10 MB) | `filename`, `chunks` (400 for other types, too large, or no text) |
 | GET | `/documents` | – | uploaded file names |
-| POST | `/chat` | `{"message": "..."}` | `answer`, `tools_used`, `sources`, `tool_results` |
+| POST | `/chat` | `{"message": "..."}` (max 1000 chars) | `answer`, `tools_used`, `sources`, `tool_results` (400 for empty, too long, or prompt injection) |
 
 ## Deploying the backend (Render)
 
@@ -185,7 +218,7 @@ The `preview` profile in `eas.json` builds an installable APK. EAS does **not** 
 2. **Build command**: `pip install -r requirements.txt`
 3. **Start command**: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
 4. **Environment variables**: `GROQ_API_KEY` (your key), `GROQ_MODEL=openai/gpt-oss-120b`,
-   `PYTHON_VERSION=3.13.2`.
+   `PYTHON_VERSION=3.13.2`. Optional: `LANGSMITH_TRACING`, `LANGSMITH_API_KEY`, `LANGSMITH_PROJECT`.
 5. Put the Render URL (`https://<name>.onrender.com`) in `mobile/.env` and **rebuild the APK**.
 
 Notes:
@@ -202,7 +235,8 @@ backend/
   app/main.py          FastAPI endpoints
   app/agent.py         LangGraph agent + MCP client
   app/rag.py           text extraction, chunking, ChromaDB
-  app/config.py        settings from .env, data folders
+  app/config.py        settings from .env, data folders, RAG distance threshold
+  app/guardrails.py    input checks, limits and fallback messages
   mcp_server/server.py MCP server (create_task, get_current_datetime)
   sample_docs/         sample HR policy for the demo
   tests/               smoke_test.py, mcp_test.py

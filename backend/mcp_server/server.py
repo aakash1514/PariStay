@@ -7,11 +7,13 @@ import json
 import uuid
 from datetime import datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from mcp.server.fastmcp import FastMCP
 
 TASKS_FILE = Path(__file__).resolve().parent.parent / "data" / "tasks.json"
+DEFAULT_TIMEZONE = "Asia/Kolkata"
+MAX_TITLE_CHARS = 200
 
 mcp = FastMCP("assistant-tools")
 
@@ -24,13 +26,26 @@ def _load_tasks() -> list[dict]:
 
 @mcp.tool()
 def create_task(title: str, due_date: str | None = None) -> dict:
-    """Create a task. due_date is optional and must be YYYY-MM-DD."""
+    """Create a task. title: 1-200 characters. due_date is optional, YYYY-MM-DD, and not in the past."""
+    # Guardrails: validate before saving, and return a clear error instead of storing bad data.
+    title = title.strip()
+    if not 1 <= len(title) <= MAX_TITLE_CHARS:
+        return {"status": "error", "error": f"Task title must be 1-{MAX_TITLE_CHARS} characters."}
+    if due_date:
+        try:
+            due = datetime.strptime(due_date, "%Y-%m-%d").date()
+        except ValueError:
+            return {"status": "error", "error": f"Invalid due_date '{due_date}'. Use YYYY-MM-DD."}
+        today = datetime.now(ZoneInfo(DEFAULT_TIMEZONE)).date()
+        if due < today:
+            return {"status": "error", "error": f"due_date {due_date} is in the past (today is {today})."}
+
     tasks = _load_tasks()
     task = {
         "id": uuid.uuid4().hex[:8],
         "title": title,
-        "due_date": due_date,
-        "created_at": datetime.now(ZoneInfo("Asia/Kolkata")).isoformat(timespec="seconds"),
+        "due_date": due_date or None,
+        "created_at": datetime.now(ZoneInfo(DEFAULT_TIMEZONE)).isoformat(timespec="seconds"),
     }
     tasks.append(task)
     TASKS_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -39,15 +54,24 @@ def create_task(title: str, due_date: str | None = None) -> dict:
 
 
 @mcp.tool()
-def get_current_datetime(timezone: str = "Asia/Kolkata") -> dict:
-    """Return the current date and time in the given IANA timezone."""
-    now = datetime.now(ZoneInfo(timezone))
-    return {
+def get_current_datetime(timezone: str = DEFAULT_TIMEZONE) -> dict:
+    """Return the current date and time in the given IANA timezone (e.g. Asia/Kolkata)."""
+    note = None
+    try:
+        tz = ZoneInfo(timezone)
+    except (ZoneInfoNotFoundError, ValueError):  # guardrail: unknown timezone -> fall back to the default
+        note = f"Unknown timezone '{timezone}', so {DEFAULT_TIMEZONE} was used instead."
+        timezone, tz = DEFAULT_TIMEZONE, ZoneInfo(DEFAULT_TIMEZONE)
+    now = datetime.now(tz)
+    result = {
         "timezone": timezone,
         "date": now.strftime("%Y-%m-%d"),
         "day": now.strftime("%A"),
         "time": now.strftime("%I:%M %p"),
     }
+    if note:
+        result["note"] = note
+    return result
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@
 Graph:  START -> agent --(tool call?)--> tools -> agent ... -> END
 """
 import json
+import logging
 import sys
 from pathlib import Path
 from typing import Annotated, TypedDict
@@ -11,18 +12,22 @@ from langchain_core.messages import AnyMessage, HumanMessage, SystemMessage, Too
 from langchain_core.tools import tool
 from langchain_groq import ChatGroq
 from langchain_mcp_adapters.client import MultiServerMCPClient
+from langgraph.errors import GraphRecursionError
 from langgraph.graph import START, StateGraph
 from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode, tools_condition
 
-from app import rag
+from app import guardrails, rag
 from app.config import GROQ_API_KEY, GROQ_MODEL
+
+logger = logging.getLogger(__name__)
 
 MCP_SERVER = Path(__file__).resolve().parent.parent / "mcp_server" / "server.py"
 
 SYSTEM_PROMPT = """You are AI Knowledge Assistant.
-- For questions about the user's documents or policies, call search_documents and answer ONLY from the results.
-  If nothing relevant is found, say so.
+- For any question that asks for information (anything other than tasks or the date/time), call
+  search_documents and answer ONLY from the results. Never answer from your own knowledge.
+  If nothing relevant is found, say the information was not found in the uploaded documents.
 - To create a task, call create_task. If the user gives a relative date like "tomorrow",
   call get_current_datetime first to work out the exact date.
 - For the current date or time, call get_current_datetime.
@@ -67,10 +72,23 @@ async def _build_graph():
 
 async def run(question: str) -> dict:
     global _graph
-    if _graph is None:
-        _graph = await _build_graph()
-
-    result = await _graph.ainvoke({"messages": [HumanMessage(question)]})
+    # run_name, tags and metadata show up in LangSmith when LANGSMITH_TRACING=true (ignored otherwise).
+    config = {
+        "run_name": "knowledge-assistant-chat",
+        "tags": ["chat"],
+        "metadata": {"question_length": len(question)},
+        "recursion_limit": guardrails.AGENT_RECURSION_LIMIT,
+    }
+    try:
+        if _graph is None:
+            _graph = await _build_graph()
+        result = await _graph.ainvoke({"messages": [HumanMessage(question)]}, config=config)
+    except GraphRecursionError:
+        logger.warning("Agent hit the recursion limit (%s steps)", guardrails.AGENT_RECURSION_LIMIT)
+        return _reply(guardrails.AGENT_LOOP_ANSWER)
+    except Exception:
+        logger.exception("Agent run failed")  # real error stays in the server log
+        return _reply(guardrails.AGENT_ERROR_ANSWER)
     messages = result["messages"]
 
     tools_used, sources, tool_results = [], [], []
@@ -79,6 +97,8 @@ async def run(question: str) -> dict:
             continue
         tools_used.append(msg.name)
         if msg.name == "search_documents":
+            if msg.status == "error":
+                continue
             for hit in json.loads(msg.content):
                 ref = {"source": hit["source"], "page": hit["page"]}
                 if ref not in sources:
@@ -86,9 +106,19 @@ async def run(question: str) -> dict:
         else:
             tool_results.append({"tool": msg.name, "result": str(msg.content)})
 
+    answer = messages[-1].content
+    # Guardrail: documents were searched but nothing relevant passed the distance filter,
+    # so do not let the LLM answer from its own knowledge.
+    if "search_documents" in tools_used and not sources:
+        answer = guardrails.NOT_FOUND_ANSWER if not tool_results else f"{guardrails.NOT_FOUND_ANSWER}\n\n{answer}"
+
+    return _reply(answer, tools_used, sources, tool_results)
+
+
+def _reply(answer: str, tools_used=None, sources=None, tool_results=None) -> dict:
     return {
-        "answer": messages[-1].content,
-        "tools_used": tools_used,
-        "sources": sources,
-        "tool_results": tool_results,
+        "answer": answer,
+        "tools_used": tools_used or [],
+        "sources": sources or [],
+        "tool_results": tool_results or [],
     }

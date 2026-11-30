@@ -30,6 +30,23 @@ async def main():
             print("create_task ->", task.content[0].text)
             assert not task.isError and "created" in task.content[0].text
 
+            # Guardrails: bad input returns an error result and is not saved
+            past = await session.call_tool("create_task", {"title": "Past task", "due_date": "2020-01-01"})
+            print("create_task (past date) ->", past.content[0].text)
+            assert '"error"' in past.content[0].text and "past" in past.content[0].text
+
+            bad = await session.call_tool("create_task", {"title": "Bad date", "due_date": "31-12-2099"})
+            print("create_task (bad date) ->", bad.content[0].text)
+            assert '"error"' in bad.content[0].text
+
+            long_title = await session.call_tool("create_task", {"title": "x" * 201})
+            print("create_task (201-char title) ->", long_title.content[0].text[:80])
+            assert '"error"' in long_title.content[0].text
+
+            tz = await session.call_tool("get_current_datetime", {"timezone": "Mars/Olympus"})
+            print("get_current_datetime (bad timezone) ->", tz.content[0].text)
+            assert not tz.isError and "Asia/Kolkata" in tz.content[0].text and "Unknown timezone" in tz.content[0].text
+
     print("MCP TEST PASSED")
 
 

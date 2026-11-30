@@ -5,6 +5,8 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+# Loads GROQ_* and the optional LANGSMITH_* settings. LangChain/LangGraph read LANGSMITH_TRACING from
+# the environment, so main.py imports this module before anything else.
 load_dotenv(BASE_DIR / ".env")
 
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
@@ -13,6 +15,11 @@ GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 DATA_DIR = BASE_DIR / "data"
 UPLOAD_DIR = DATA_DIR / "uploads"   # uploaded PDF / TXT files
 CHROMA_DIR = DATA_DIR / "chroma"    # vector database files
+
+# RAG guardrail: chunks with a vector distance above this are treated as unrelated and dropped.
+# ChromaDB's default metric is squared L2 (lower = more similar). Measured on sample_docs/hr_policy.txt:
+# related questions 0.82-1.35, unrelated questions (football, cooking, geography) 1.92-2.06.
+RAG_MAX_DISTANCE = 1.5
 
 for folder in (UPLOAD_DIR, CHROMA_DIR):
     folder.mkdir(parents=True, exist_ok=True)
