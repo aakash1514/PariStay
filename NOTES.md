@@ -223,3 +223,48 @@ Test results:
   wrong key 401 on `/documents` and `/chat`, with key 200). `mcp_test.py` PASSED.
 - Manual: `/docs` without a key returns 200. 61 quick `/documents` calls give 60 x 200 and then 429 (no
   Groq calls used). With `APP_API_KEY` empty, the warning is logged and the check is skipped.
+
+## Phase 7: list_tasks tool, smaller chunks, UI polish
+
+Done:
+- **list_tasks** MCP tool (`mcp_server/server.py`): returns all saved tasks, or only those due on
+  `due_date` (`YYYY-MM-DD`). It uses the same date-format check as `create_task` (shared `_parse_date`).
+  Past dates are allowed here, because listing old tasks is harmless; only creating them is blocked.
+  System prompt: use `list_tasks` for questions like "what tasks do I have tomorrow", calling
+  `get_current_datetime` first for relative dates.
+- **Chunks**: `chunk_size=400`, `chunk_overlap=60` (was 800/100).
+- **Re-upload replaces**: `rag.ingest()` deletes the file's old chunks (`where={"source": name}`) before
+  adding the new ones. Before, a shorter new version left old chunks behind.
+- **Mobile UI**: `App.js` keeps the state and logic; the UI is in `src/components/` (Header, MessageBubble,
+  Chip, EmptyState, Composer, theme). Markdown answers, source and tool chips with icons, "Thinking…" and
+  "Uploading <name>…" bubbles, tappable example prompts when the chat is empty, auto-scroll. `api.js` unchanged.
+
+New mobile dependencies (all with `npx expo install`):
+- `react-native-markdown-display` (pure JS) and `@expo/vector-icons` (it is not in `node_modules` with
+  this Expo version, so it had to be added).
+- `expo-font`: required peer dependency of `@expo/vector-icons` (expo-doctor fails without it). The
+  install also added `"expo-font"` to the plugins in `app.json`.
+- `punycode`: `react-native-markdown-display` uses `markdown-it` 10, which imports Node's built-in
+  `punycode`. React Native has no Node built-ins, so the Android bundle failed without this package.
+
+RAG thresholds re-checked with 400/60 chunks (`hr_policy.txt` + the 3-page smoke-test handbook, in a
+throwaway in-memory collection). No change needed: `RAG_MAX_DISTANCE = 1.5`, `RELATIVE_MARGIN = 0.25`.
+- Related: annual leave 0.71 (handbook p.1, first) and 0.85 (hr_policy), sick days 0.76, remote work 1.28.
+- Unrelated: 1.83 (chocolate cake), 1.92 (FIFA), 2.02 (capital of France).
+- The leave question keeps handbook p.1 only and first.
+- Note: "remote work policy" also keeps handbook p.3 (IT and Security, 1.28) next to hr_policy (1.38).
+  Smaller chunks make borderline pages closer; watch this if you add more documents.
+
+Test results:
+- `mcp_test.py` PASSED (new: `list_tasks` by date, all tasks, another date, bad date format).
+- `smoke_test.py` PASSED twice (new check d2: "What tasks do I have tomorrow?" → `get_current_datetime`
+  + `list_tasks`, and every listed task is due tomorrow).
+- `rate_limit_test.py` PASSED.
+- Re-upload: a file ingested with 8 chunks, then a shorter version with 1 chunk → 1 chunk stored
+  (test file removed afterwards).
+- `npx expo-doctor` 20/20; `npx expo export --platform android` succeeds.
+- Not tested on a phone.
+
+Known issues:
+- The local `tasks.json` collects one "Review the annual leave policy" task per smoke-test run, so the
+  "tomorrow" answer can list several identical tasks. Delete `backend/data/tasks.json` to reset.

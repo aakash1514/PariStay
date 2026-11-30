@@ -153,6 +153,14 @@ check("d) create_task result is a clean dict (no 'type'/'id' blocks)",
       any(isinstance(r, dict) and r.get("status") == "created" and r.get("task", {}).get("due_date") == tomorrow
           and "type" not in r for r in task_results), task_results)
 
+# d2) list tasks for tomorrow (the task above is due tomorrow)
+status, data = chat("What tasks do I have tomorrow?")
+check("d2) tools_used includes list_tasks", "list_tasks" in data.get("tools_used", []), data.get("tools_used"))
+list_results = [r["result"] for r in data.get("tool_results", []) if r["tool"] == "list_tasks"]
+check(f"d2) list_tasks returned tasks due {tomorrow}",
+      any(isinstance(r, dict) and r.get("tasks") and all(t.get("due_date") == tomorrow for t in r["tasks"])
+          for r in list_results), list_results)
+
 # e) current date/time
 status, data = chat("What is the current date and time?")
 check("e) tools_used includes get_current_datetime", "get_current_datetime" in data.get("tools_used", []),

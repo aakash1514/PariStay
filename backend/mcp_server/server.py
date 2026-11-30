@@ -1,4 +1,4 @@
-"""MCP server with two tools: create_task and get_current_datetime.
+"""MCP server with three tools: create_task, list_tasks and get_current_datetime.
 
 Runs over stdio. The agent starts it as a subprocess through the MCP client.
 Test it alone with:  mcp dev mcp_server/server.py
@@ -24,6 +24,14 @@ def _load_tasks() -> list[dict]:
     return []
 
 
+def _parse_date(value: str):
+    """Parse a YYYY-MM-DD date. Returns the date, or None if the format is wrong."""
+    try:
+        return datetime.strptime(value, "%Y-%m-%d").date()
+    except ValueError:
+        return None
+
+
 @mcp.tool()
 def create_task(title: str, due_date: str | None = None) -> dict:
     """Create a task. title: 1-200 characters. due_date is optional, YYYY-MM-DD, and not in the past."""
@@ -32,9 +40,8 @@ def create_task(title: str, due_date: str | None = None) -> dict:
     if not 1 <= len(title) <= MAX_TITLE_CHARS:
         return {"status": "error", "error": f"Task title must be 1-{MAX_TITLE_CHARS} characters."}
     if due_date:
-        try:
-            due = datetime.strptime(due_date, "%Y-%m-%d").date()
-        except ValueError:
+        due = _parse_date(due_date)
+        if due is None:
             return {"status": "error", "error": f"Invalid due_date '{due_date}'. Use YYYY-MM-DD."}
         today = datetime.now(ZoneInfo(DEFAULT_TIMEZONE)).date()
         if due < today:
@@ -51,6 +58,18 @@ def create_task(title: str, due_date: str | None = None) -> dict:
     TASKS_FILE.parent.mkdir(parents=True, exist_ok=True)
     TASKS_FILE.write_text(json.dumps(tasks, indent=2), encoding="utf-8")
     return {"status": "created", "task": task}
+
+
+@mcp.tool()
+def list_tasks(due_date: str | None = None) -> dict:
+    """List saved tasks. due_date is optional, YYYY-MM-DD: if given, only tasks due on that date are returned."""
+    tasks = _load_tasks()
+    if due_date:
+        # Same date format check as create_task. Past dates are allowed here, since listing them is harmless.
+        if _parse_date(due_date) is None:
+            return {"status": "error", "error": f"Invalid due_date '{due_date}'. Use YYYY-MM-DD."}
+        tasks = [t for t in tasks if t.get("due_date") == due_date]
+    return {"status": "ok", "due_date": due_date or None, "count": len(tasks), "tasks": tasks}
 
 
 @mcp.tool()

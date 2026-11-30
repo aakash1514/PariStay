@@ -30,6 +30,9 @@ SYSTEM_PROMPT = """You are AI Knowledge Assistant.
   If nothing relevant is found, say the information was not found in the uploaded documents.
 - To create a task, call create_task. If the user gives a relative date like "tomorrow",
   call get_current_datetime first to work out the exact date.
+- To see saved tasks (for example "what tasks do I have tomorrow"), call list_tasks. For a specific
+  day, pass due_date as YYYY-MM-DD; if the user gives a relative date like "tomorrow",
+  call get_current_datetime first to work out the exact date. Without a date, list all tasks.
 - For the current date or time, call get_current_datetime.
 - Keep answers short and clear."""
 

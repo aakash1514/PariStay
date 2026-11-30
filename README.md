@@ -29,6 +29,7 @@ commands like "create a task for tomorrow" or "what time is it?".
                                                                │ MCP server               │
                                                                │ (mcp_server/server.py)   │
                                                                │  • create_task           │
+                                                               │  • list_tasks            │
                                                                │  • get_current_datetime  │
                                                                └──────────────────────────┘
 ```
@@ -37,7 +38,7 @@ commands like "create a task for tomorrow" or "what time is it?".
 
 | Layer | Technology |
 |---|---|
-| Mobile | Expo SDK 58 (React Native), expo-document-picker |
+| Mobile | Expo SDK 58 (React Native), expo-document-picker, react-native-markdown-display, @expo/vector-icons |
 | Backend | Python 3.13, FastAPI, Uvicorn |
 | Agent | LangGraph + LangChain |
 | LLM | Groq (`openai/gpt-oss-120b`, supports tool calling) |
@@ -50,11 +51,11 @@ commands like "create a task for tomorrow" or "what time is it?".
 |---|---|---|
 | **LLM** | `backend/app/agent.py` → `_build_graph()` | `ChatGroq(...).bind_tools(tools)` creates the Groq model and tells it which tools exist. The LLM reads the question, picks a tool if needed, and writes the final answer. |
 | **Agent** | `backend/app/agent.py` → `_build_graph()`, `agent_node()`, `run()` | A LangGraph graph with two nodes: `agent` (calls the LLM) and `tools` (runs the tool the LLM asked for). `tools_condition` loops back to the LLM after each tool, and stops when the LLM answers without a tool call. `run()` collects the answer, tools used, sources and tool results. |
-| **RAG** | `backend/app/rag.py` → `extract_text()`, `ingest()`, `search()`; tool `search_documents()` in `agent.py` | On upload: read the text page by page (pypdf for PDF; a TXT is page 1), split it into 800-character chunks, store them. On a question: the agent calls `search_documents`, which returns the 4 closest chunks with file name and page. The LLM answers only from those chunks. |
+| **RAG** | `backend/app/rag.py` → `extract_text()`, `ingest()`, `search()`; tool `search_documents()` in `agent.py` | On upload: read the text page by page (pypdf for PDF; a TXT is page 1), split it into chunks of about 400 characters (60 overlap), store them. Re-uploading a file with the same name replaces its old chunks. On a question: the agent calls `search_documents`, which returns the 4 closest chunks with file name and page. The LLM answers only from those chunks. |
 | **Vector DB** | `backend/app/rag.py` → `_collection` | A ChromaDB persistent collection in `backend/data/chroma`. ChromaDB turns each chunk into an embedding with a small local model and finds similar chunks by vector distance. Each chunk keeps `source` and `page` metadata. |
-| **MCP** | `backend/mcp_server/server.py` → `create_task()`, `get_current_datetime()`; client in `agent.py` → `MultiServerMCPClient` | A separate MCP server process with two tools. The backend starts it over stdio, asks it for its tool list, and gives those tools to the agent. `create_task` saves tasks to `backend/data/tasks.json`. |
+| **MCP** | `backend/mcp_server/server.py` → `create_task()`, `list_tasks()`, `get_current_datetime()`; client in `agent.py` → `MultiServerMCPClient` | A separate MCP server process with three tools. The backend starts it over stdio, asks it for its tool list, and gives those tools to the agent. `create_task` saves tasks to `backend/data/tasks.json`; `list_tasks` returns them, optionally only those due on one date (`YYYY-MM-DD`). |
 | **API** | `backend/app/main.py` | `POST /upload` (PDF/TXT only, else 400), `GET /documents`, `POST /chat`, `GET /health`. |
-| **Mobile** | `mobile/App.js`, `mobile/src/api.js` | One screen: upload button, document list, chat. Each answer shows sources, tools used and tool results. Errors (backend down, upload failure) appear as messages in the chat. |
+| **Mobile** | `mobile/App.js`, `mobile/src/components/`, `mobile/src/api.js` | One screen: header with upload button and document chips, chat. Answers are rendered as Markdown, with source chips ("Handbook p.1") and tool result chips. Shows "Thinking…" / "Uploading <name>…" while waiting, and example prompts when the chat is empty. Errors (backend down, upload failure) appear as messages in the chat. |
 
 ## Observability (LangSmith)
 
@@ -84,7 +85,7 @@ Small checks in plain Python. Most are in `backend/app/guardrails.py`; the table
 | No text in file | If no text can be read (for example, a scanned PDF), the upload gets a 400 and the file is not kept. | `guardrails.check_extracted_text()`, called in `rag.ingest()` |
 | Agent step limit | The LangGraph run stops after 10 steps (`recursion_limit`), so it cannot loop forever. The user gets a friendly message. | `agent.run()`, `AGENT_RECURSION_LIMIT` |
 | LLM/tool errors | Any error during the agent run is logged on the server; the user gets a friendly message instead of a 500. | `agent.run()` |
-| Task input | `create_task`: the title must be 1-200 characters; `due_date` must be `YYYY-MM-DD` and not in the past. Bad input returns an error result and nothing is saved. | `mcp_server/server.py` `create_task()` |
+| Task input | `create_task`: the title must be 1-200 characters; `due_date` must be `YYYY-MM-DD` and not in the past. Bad input returns an error result and nothing is saved. `list_tasks`: `due_date` must be `YYYY-MM-DD`. | `mcp_server/server.py` `create_task()`, `list_tasks()` |
 | Timezone | `get_current_datetime` with an unknown timezone falls back to Asia/Kolkata and says so in a `note`. | `mcp_server/server.py` `get_current_datetime()` |
 | Relevance filter | Retrieved chunks with a vector distance above `RAG_MAX_DISTANCE` (1.5) are dropped, so unrelated text is not used. | `rag.search()`, value in `config.py` |
 | "Not found" answer | If the agent searched the documents but nothing passed the filter, the answer is "I could not find this information in the uploaded documents." The LLM cannot answer from its own knowledge. | `agent.run()` |
@@ -238,7 +239,9 @@ real key and do **not** commit that change, or set it as an EAS environment vari
 3. Ask: "What is our company's annual leave policy?" → answer says 18 days, source `hr_policy.txt (p.1)`.
 4. Ask: "Create a task to review the annual leave policy tomorrow." → tools used:
    `get_current_datetime`, `create_task`; the task result shows tomorrow's date.
-5. Ask: "What is the current date and time?" → tool used: `get_current_datetime`.
+5. Ask: "What tasks do I have tomorrow?" → tools used: `get_current_datetime`, `list_tasks`; the task
+   from step 4 is listed.
+6. Ask: "What is the current date and time?" → tool used: `get_current_datetime`.
 
 ## API
 
@@ -263,7 +266,8 @@ limit is hit.
 
 Notes:
 - ChromaDB (`backend/data/chroma`), uploaded files and `tasks.json` are local files. On the free
-  tier the disk is not persistent, so they **reset on every redeploy or restart**. Upload the
+  tier the disk is not persistent, so **every redeploy or restart deletes `tasks.json`, the uploaded
+  files and their chunks**. Upload the
   documents again after a deploy (or add a Render persistent disk mounted at `backend/data`).
 - Free instances sleep when idle; the first request after sleep can take up to a minute.
 - The embedding model and ChromaDB use a few hundred MB of RAM; the 512 MB free instance may be tight.
@@ -278,11 +282,12 @@ backend/
   app/config.py        settings from .env, data folders, RAG distance threshold
   app/guardrails.py    input checks, limits and fallback messages
   app/security.py      API key check and rate limiter
-  mcp_server/server.py MCP server (create_task, get_current_datetime)
+  mcp_server/server.py MCP server (create_task, list_tasks, get_current_datetime)
   sample_docs/         sample HR policy for the demo
   tests/               smoke_test.py, mcp_test.py, rate_limit_test.py
 mobile/
-  App.js               the only screen
+  App.js               the only screen (state, upload, send)
+  src/components/      Header, MessageBubble, Chip, EmptyState, Composer, theme
   src/api.js           backend calls
   app.json             Expo config (cleartext HTTP allowed on Android)
   eas.json             EAS build profiles

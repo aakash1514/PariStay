@@ -12,7 +12,7 @@ from app.config import CHROMA_DIR, RAG_MAX_DISTANCE, RELATIVE_MARGIN
 # ChromaDB's default embedding function (all-MiniLM-L6-v2) runs locally, so no API key is needed.
 _client = chromadb.PersistentClient(path=str(CHROMA_DIR))
 _collection = _client.get_or_create_collection("documents")
-_splitter = RecursiveCharacterTextSplitter(chunk_size=800, chunk_overlap=100)
+_splitter = RecursiveCharacterTextSplitter(chunk_size=400, chunk_overlap=60)
 
 
 def extract_text(path: Path) -> list[tuple[int, str]]:
@@ -37,6 +37,8 @@ def ingest(path: Path) -> int:
             ids.append(f"{path.name}-p{page}-c{j}")
             docs.append(chunk)
             metas.append({"source": path.name, "page": page})
+    # Re-uploading a file with the same name replaces its old chunks instead of adding duplicates.
+    _collection.delete(where={"source": path.name})
     _collection.upsert(ids=ids, documents=docs, metadatas=metas)
     return len(docs)
 
