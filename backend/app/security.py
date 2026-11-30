@@ -52,10 +52,19 @@ _limiter = RateLimiter()
 
 
 def client_ip(request: Request) -> str:
-    """Client IP. Behind a proxy (Render), the real IP is the first value of X-Forwarded-For."""
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
+    """Client IP for rate limiting.
+
+    On a public Render web service, Cloudflare sits in front and sets CF-Connecting-IP to the real client IP.
+    A client cannot fake it: Cloudflare rejects public requests that already carry this header (403).
+    X-Forwarded-For is NOT used: proxies append to it, so the first value is whatever the client sent,
+    and the last value can be a proxy's IP rather than the client's.
+    Without the header (local development), use the direct connection's IP.
+    Note: only trust CF-Connecting-IP when the server is reached through Cloudflare (true for Render's
+    public URL); a server exposed directly could receive a faked value.
+    """
+    cf_ip = request.headers.get("cf-connecting-ip")
+    if cf_ip:
+        return cf_ip.strip()
     return request.client.host if request.client else "unknown"
 
 

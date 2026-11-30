@@ -100,8 +100,11 @@ A simple protection layer for a demo app, in `backend/app/security.py` (used in 
   have the same value.
 - **Rate limits** per client IP, over a sliding 60-second window: `/chat` 20, `/upload` 5, other
   protected endpoints 60 per minute. Over the limit gets a 429. Change them with
-  `RATE_LIMIT_CHAT_PER_MIN`, `RATE_LIMIT_UPLOAD_PER_MIN` and `RATE_LIMIT_OTHER_PER_MIN`. The client IP is the first value of
-  `X-Forwarded-For` (Render runs behind a proxy), else the direct connection's IP.
+  `RATE_LIMIT_CHAT_PER_MIN`, `RATE_LIMIT_UPLOAD_PER_MIN` and `RATE_LIMIT_OTHER_PER_MIN`. The client IP comes from the
+  `CF-Connecting-IP` header, which Cloudflare (in front of Render web services) sets to the real client
+  IP; Cloudflare rejects requests where a client sends this header itself. Without it (local
+  development), the direct connection's IP is used. `X-Forwarded-For` is not used, because proxies
+  append to it and its first value is whatever the client sent, so a client could fake it to avoid the limit.
 - The app shows "Invalid API key" for a 401 and "Too many requests, wait a minute" for a 429.
 
 Limitations:
@@ -109,7 +112,8 @@ Limitations:
   abuse (random scanners, people who only know the URL), not a determined attacker.
 - The rate limiter keeps its counters in the server's memory: they reset on restart and are not
   shared between processes. That is fine for one free Render instance; production would use Redis.
-- `X-Forwarded-For` can be faked when the server is not behind a proxy.
+- `CF-Connecting-IP` is only trustworthy when requests come through Cloudflare (Render's public URL).
+  If the server were reached directly, a client could fake it.
 - Production would use real user authentication (JWT/OAuth) and keep each user's documents separate.
   Today every client shares the same documents.
 

@@ -28,8 +28,23 @@ def make_request(headers: dict, host: str = "10.0.0.1") -> Request:
     return Request(scope)
 
 
+# No proxy header (local development) -> the direct connection's IP
 assert client_ip(make_request({})) == "10.0.0.1"
-assert client_ip(make_request({"X-Forwarded-For": "203.0.113.7, 10.0.0.2"})) == "203.0.113.7"
-print("client_ip: X-Forwarded-For and fallback OK")
+# On Render, Cloudflare sets CF-Connecting-IP to the real client IP
+assert client_ip(make_request({"CF-Connecting-IP": "198.51.100.23"})) == "198.51.100.23"
+# Spoofing attempt: the client sends a fake first X-Forwarded-For value. It must be ignored.
+fake = make_request({"X-Forwarded-For": "1.1.1.1, 198.51.100.23", "CF-Connecting-IP": "198.51.100.23"})
+assert client_ip(fake) == "198.51.100.23"
+assert client_ip(make_request({"X-Forwarded-For": "1.1.1.1"})) == "10.0.0.1"
+
+# A client that changes its fake X-Forwarded-For on every request still hits the same counter
+limiter = RateLimiter(window=60)
+results = [
+    limiter.allow(f"chat:{client_ip(make_request({'X-Forwarded-For': f'9.9.9.{i}', 'CF-Connecting-IP': '198.51.100.23'}))}",
+                  3, now=i)
+    for i in range(4)
+]
+assert results == [True, True, True, False], results
+print("client_ip: CF-Connecting-IP used, fake X-Forwarded-For ignored OK")
 
 print("RATE LIMIT TEST PASSED")
