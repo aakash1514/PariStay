@@ -31,6 +31,12 @@
         }
       ],
       "expo-font"
-    ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "c2e17bc3-d5fa-47ec-b11c-281ab3a94f4d"
+      }
+    },
+    "owner": "aakash2004"
   }
 }

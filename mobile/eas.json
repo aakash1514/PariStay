@@ -5,10 +5,8 @@
       "android": {
         "buildType": "apk"
       },
-      "env": {
-        "EXPO_PUBLIC_API_KEY": "REPLACE_ME"
-      }
-    },
+       "environment": "preview"
+      },
     "production": {}
   }
 }
