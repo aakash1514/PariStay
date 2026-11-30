@@ -7,7 +7,7 @@ from langsmith import traceable
 from pypdf import PdfReader
 
 from app import guardrails
-from app.config import CHROMA_DIR, RAG_MAX_DISTANCE
+from app.config import CHROMA_DIR, RAG_MAX_DISTANCE, RELATIVE_MARGIN
 
 # ChromaDB's default embedding function (all-MiniLM-L6-v2) runs locally, so no API key is needed.
 _client = chromadb.PersistentClient(path=str(CHROMA_DIR))
@@ -43,15 +43,20 @@ def ingest(path: Path) -> int:
 
 @traceable(name="rag.search", run_type="retriever")
 def search(query: str, k: int = 4) -> list[dict]:
-    """Return up to k chunks similar to the query. Chunks farther than RAG_MAX_DISTANCE are dropped."""
+    """Return up to k chunks similar to the query, closest first.
+
+    A chunk is kept only if its distance is <= RAG_MAX_DISTANCE and within RELATIVE_MARGIN of the best chunk.
+    """
     total = _collection.count()
     if total == 0:
         return []
     res = _collection.query(query_texts=[query], n_results=min(k, total))
+    hits = sorted(zip(res["documents"][0], res["metadatas"][0], res["distances"][0]), key=lambda h: h[2])
+    best = hits[0][2]
     return [
-        {"text": doc, "source": meta["source"], "page": meta["page"]}
-        for doc, meta, distance in zip(res["documents"][0], res["metadatas"][0], res["distances"][0])
-        if distance <= RAG_MAX_DISTANCE
+        {"text": doc, "source": meta["source"], "page": meta["page"], "distance": round(distance, 3)}
+        for doc, meta, distance in hits
+        if distance <= RAG_MAX_DISTANCE and distance <= best + RELATIVE_MARGIN
     ]
 
 

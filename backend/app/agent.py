@@ -91,7 +91,8 @@ async def run(question: str) -> dict:
         return _reply(guardrails.AGENT_ERROR_ANSWER)
     messages = result["messages"]
 
-    tools_used, sources, tool_results = [], [], []
+    tools_used, tool_results = [], []
+    best_distance = {}  # (source, page) -> closest distance seen
     for msg in messages:
         if not isinstance(msg, ToolMessage):
             continue
@@ -100,11 +101,12 @@ async def run(question: str) -> dict:
             if msg.status == "error":
                 continue
             for hit in json.loads(msg.content):
-                ref = {"source": hit["source"], "page": hit["page"]}
-                if ref not in sources:
-                    sources.append(ref)
+                ref = (hit["source"], hit["page"])
+                best_distance[ref] = min(hit["distance"], best_distance.get(ref, hit["distance"]))
         else:
-            tool_results.append({"tool": msg.name, "result": str(msg.content)})
+            tool_results.append({"tool": msg.name, "result": _tool_output(msg.content)})
+    # Sources ordered by relevance (closest first).
+    sources = [{"source": s, "page": p} for (s, p) in sorted(best_distance, key=best_distance.get)]
 
     answer = messages[-1].content
     # Guardrail: documents were searched but nothing relevant passed the distance filter,
@@ -113,6 +115,17 @@ async def run(question: str) -> dict:
         answer = guardrails.NOT_FOUND_ANSWER if not tool_results else f"{guardrails.NOT_FOUND_ANSWER}\n\n{answer}"
 
     return _reply(answer, tools_used, sources, tool_results)
+
+
+def _tool_output(content):
+    """MCP tools return content blocks like [{"type": "text", "text": "{...}", "id": ...}].
+    Join the text parts and parse JSON if possible, so the result is a clean dict (or a plain string)."""
+    if isinstance(content, list):
+        content = "".join(b.get("text", "") if isinstance(b, dict) else str(b) for b in content)
+    try:
+        return json.loads(content)
+    except (TypeError, ValueError):
+        return content
 
 
 def _reply(answer: str, tools_used=None, sources=None, tool_results=None) -> dict:

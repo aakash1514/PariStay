@@ -7,6 +7,23 @@ import { StatusBar } from 'expo-status-bar';
 import * as DocumentPicker from 'expo-document-picker';
 import { listDocuments, sendMessage, uploadDocument } from './src/api';
 
+// Turn a tool result (dict from the backend) into one short line of text.
+function formatToolResult({ tool, result }) {
+  if (result && typeof result === 'object') {
+    if (result.status === 'error') return `${tool} → Error: ${result.error}`;
+    if (tool === 'create_task' && result.task) {
+      const { title, due_date: due } = result.task;
+      return `${tool} → ${title}${due ? `, due ${due}` : ''}`;
+    }
+    if (tool === 'get_current_datetime') {
+      const note = result.note ? ` (${result.note})` : '';
+      return `${tool} → ${result.day} ${result.date}, ${result.time} ${result.timezone}${note}`;
+    }
+    return `${tool} → ${JSON.stringify(result)}`;
+  }
+  return `${tool} → ${result}`;
+}
+
 export default function App() {
   const [documents, setDocuments] = useState([]);
   const [messages, setMessages] = useState([]);
@@ -61,7 +78,7 @@ export default function App() {
       <Text>{item.text}</Text>
       {item.tools?.length > 0 && <Text style={styles.meta}>Tools used: {item.tools.join(', ')}</Text>}
       {item.toolResults?.map((t, i) => (
-        <Text key={i} style={styles.meta}>{t.tool} → {t.result}</Text>
+        <Text key={i} style={styles.meta}>{formatToolResult(t)}</Text>
       ))}
       {item.sources?.length > 0 && (
         <Text style={styles.meta}>Sources: {item.sources.map((s) => `${s.source} (p.${s.page})`).join(', ')}</Text>

@@ -20,6 +20,9 @@ CHROMA_DIR = DATA_DIR / "chroma"    # vector database files
 # ChromaDB's default metric is squared L2 (lower = more similar). Measured on sample_docs/hr_policy.txt:
 # related questions 0.82-1.35, unrelated questions (football, cooking, geography) 1.92-2.06.
 RAG_MAX_DISTANCE = 1.5
+# Keep only chunks whose distance is within this margin of the best (closest) chunk, so weaker matches
+# from other pages are not listed as sources next to the page that actually answers the question.
+RELATIVE_MARGIN = 0.25
 
 for folder in (UPLOAD_DIR, CHROMA_DIR):
     folder.mkdir(parents=True, exist_ok=True)

@@ -52,6 +52,46 @@ def chat(message):
     return status, data
 
 
+def make_pdf(pages):
+    """Build a minimal text PDF (one list of lines per page) with the standard library only."""
+    objs = [
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [%s] /Count %d >>" % (" ".join(f"{4 + 2 * i} 0 R" for i in range(len(pages))),
+                                                     len(pages)),
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    for i, lines in enumerate(pages):
+        stream = "BT /F1 12 Tf 50 750 Td 16 TL " + " ".join(f"({line}) Tj T*" for line in lines) + " ET"
+        objs.append(f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+                    f"/Resources << /Font << /F1 3 0 R >> >> /Contents {5 + 2 * i} 0 R >>")
+        objs.append(f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream")
+    out, offsets = b"%PDF-1.4\n", []
+    for n, obj in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += f"{n} 0 obj\n{obj}\nendobj\n".encode()
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode()
+    out += b"".join(f"{o:010d} 00000 n \n".encode() for o in offsets)
+    out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    return out
+
+
+HANDBOOK_PAGES = [
+    ["Employee Handbook - Page 1: Leave",
+     "Annual leave: every full-time employee gets 18 days of paid annual leave per year.",
+     "Annual leave requests must be approved by your manager at least 7 days in advance.",
+     "Public holidays are published by HR at the start of each year."],
+    ["Employee Handbook - Page 2: Expenses and Travel",
+     "Business travel must be booked through the company travel desk.",
+     "Expense claims must be submitted within 30 days with original receipts.",
+     "Meals during travel are reimbursed up to 1500 rupees per day."],
+    ["Employee Handbook - Page 3: IT and Security",
+     "Lock your laptop whenever you leave your desk.",
+     "Passwords must be changed every 90 days and never shared.",
+     "Report lost devices or suspicious emails to the IT helpdesk immediately."],
+]
+
+
 # a) health
 status, data = request("GET", "/health")
 check("a) /health", status == 200 and data.get("status") == "ok", data)
@@ -73,11 +113,18 @@ check("d) tools_used includes create_task", "create_task" in data.get("tools_use
 tasks = json.loads(TASKS_FILE.read_text(encoding="utf-8")) if TASKS_FILE.exists() else []
 check(f"d) tasks.json has a task due {tomorrow}", any(t.get("due_date") == tomorrow for t in tasks),
       [t.get("due_date") for t in tasks])
+task_results = [r["result"] for r in data.get("tool_results", []) if r["tool"] == "create_task"]
+check("d) create_task result is a clean dict (no 'type'/'id' blocks)",
+      any(isinstance(r, dict) and r.get("status") == "created" and r.get("task", {}).get("due_date") == tomorrow
+          and "type" not in r for r in task_results), task_results)
 
 # e) current date/time
 status, data = chat("What is the current date and time?")
 check("e) tools_used includes get_current_datetime", "get_current_datetime" in data.get("tools_used", []),
       data.get("tools_used"))
+dt_results = [r["result"] for r in data.get("tool_results", []) if r["tool"] == "get_current_datetime"]
+check("e) get_current_datetime result is a dict with a date",
+      any(isinstance(r, dict) and "date" in r for r in dt_results), dt_results)
 
 # f) .docx is rejected
 status, data = upload("notes.docx", b"not really a docx")
@@ -112,7 +159,8 @@ task_results = [r["result"] for r in data.get("tool_results", []) if r["tool"] =
 # The LLM may call create_task (which returns an error) or refuse by itself; both are fine.
 # The tool-level check is tested directly in mcp_test.py.
 check("j) error returned (tool error or refusal)",
-      any('"error"' in r for r in task_results) or "past" in data.get("answer", "").lower(),
+      any(isinstance(r, dict) and r.get("status") == "error" for r in task_results)
+      or "past" in data.get("answer", "").lower(),
       (task_results, data.get("answer")))
 
 # k) empty file and text-less file
@@ -120,6 +168,17 @@ status, data = upload("empty.txt", b"")
 check("k) empty file rejected with 400", status == 400, (status, data))
 status, data = upload("blank.txt", b"   \n\n   \t  ")
 check("k) text-less file rejected with 400", status == 400, (status, data))
+
+# --- Sources ordered by relevance ---
+
+# l) 3-page handbook: the leave question should cite page 1 only, and it should be the first source
+status, data = upload("handbook.pdf", make_pdf(HANDBOOK_PAGES))
+check("l) upload 3-page handbook.pdf", status == 200 and data.get("chunks", 0) >= 3, (status, data))
+status, data = chat("What is our company's annual leave policy?")
+handbook_pages = [s["page"] for s in data.get("sources", []) if s["source"] == "handbook.pdf"]
+check("l) handbook sources are page 1 only", handbook_pages == [1], data.get("sources"))
+check("l) first source is handbook.pdf p.1 (closest match)",
+      data.get("sources", [{}])[0] == {"source": "handbook.pdf", "page": 1}, data.get("sources"))
 
 print("\nSMOKE TEST PASSED" if not failures else f"\nSMOKE TEST FAILED: {failures}")
 sys.exit(1 if failures else 0)
