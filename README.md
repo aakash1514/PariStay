@@ -7,6 +7,21 @@ commands like "create a task for tomorrow" or "what time is it?".
 - An **agent** decides on each question whether to search the documents or call an **MCP tool**.
 - The app shows the answer, the sources, the tools used and the tool results.
 
+## Try it
+
+- Android APK: https://github.com/aakash1514/PariStay/releases/tag/v1.0
+  (EAS build page: https://expo.dev/accounts/aakash2004/projects/ai-knowledge-assistant/builds/96dbc3eb-303b-4fe8-a8c9-caafb19d77f5)
+- Live backend: https://ai-knowledge-assistant-zpg7.onrender.com (health check: `/health`)
+- Install: open the link on an Android phone, download the APK, allow "Install unknown apps" when asked.
+- Note: the backend is on Render's free plan. The first request after ~15 minutes of no use can take about a minute
+  while the server wakes up. Uploaded documents and tasks reset when the server restarts.
+- Quick demo: upload `backend/sample_docs/hr_policy.txt` (or any PDF/TXT), then try:
+  1. "What is our company's annual leave policy?"
+  2. "Create a task to review the annual leave policy tomorrow."
+  3. "What tasks do I have tomorrow?"
+  4. "What is the current date and time?"
+  5. "Who won the 2018 FIFA World Cup?" (shows the not-in-documents guardrail)
+
 ## Architecture
 
 ```
@@ -256,6 +271,8 @@ limit is hit.
 | POST | `/chat` | `{"message": "..."}` (max 1000 chars) | `answer`, `tools_used`, `sources`, `tool_results` (400 for empty, too long, or prompt injection) |
 
 ## Deploying the backend (Render)
+
+Current deployment: https://ai-knowledge-assistant-zpg7.onrender.com (health check: `/health`).
 
 1. New **Web Service** → connect this repo → **Root Directory**: `backend`.
 2. **Build command**: `pip install -r requirements.txt`
