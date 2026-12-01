@@ -14,3 +14,7 @@ backend/data/
 .vscode/
 .DS_Store
 
+
+# Internal notes (kept locally, not in the repo)
+NOTES.md
+mobile/AGENTS.md

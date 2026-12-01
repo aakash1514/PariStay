@@ -198,7 +198,7 @@ python tests/rate_limit_test.py   # rate limiter unit test (no server needed)
 ```
 
 All print `PASSED` at the end. `smoke_test.py` reads the API key from `APP_API_KEY` in the environment or
-from `backend/.env`.
+from `backend/.env`. On a Windows console that crashes printing Unicode answers (cp1252), run with `PYTHONIOENCODING=utf-8`.
 
 ## Android APK
 
